@@ -27,7 +27,7 @@ The demo has two sides, switched with the toggle in the top bar:
 - The service name lives in `src/config.js` (`SERVICE_NAME`). Change it there to rename it everywhere.
 - "Highest risk" = lives alone **and** (mobile home/trailer, RV, or age 55+).
 - State is kept in the browser's localStorage. Nothing is sent anywhere.
-- Basemap © OpenStreetMap contributors © CARTO. County outline from the US Census via `us-atlas`.
+- Basemap: free [OpenFreeMap](https://openfreemap.org) vector tiles (no API key), recolored in `src/map/style.js` to read like Google Maps. © OpenMapTiles © OpenStreetMap contributors. County outline: US Census 1:500k cartographic boundary (2018).
 
 ## Run locally
 

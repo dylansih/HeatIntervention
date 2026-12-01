@@ -122,7 +122,7 @@ function Dispatch({ onFocus }) {
       <h3>Dispatch plan · {plan.teams.length} dog teams</h3>
       <div className="teams">
         {plan.teams.map((t) => (
-          <button key={t.id} className="team" onClick={() => t.sites[0] && onFocus({ lat: t.sites[0].lat, lng: t.sites[0].lng, zoom: 13 })}>
+          <button key={t.id} className="team" onClick={() => t.sites[0] && onFocus({ lat: t.sites[0].lat, lng: t.sites[0].lng, zoom: 12 })}>
             <div className="team-head">
               <span className="dog">🐕</span>
               <b>{t.dog}</b>
