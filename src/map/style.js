@@ -38,7 +38,7 @@ function recolor(style) {
     else if (id === 'landcover_grass' || id === 'landuse_pitch' || id === 'landuse_track' || id === 'landuse_cemetery') p['fill-color'] = C.wood;
     else if (id === 'landuse_hospital' || id === 'landuse_school') p['fill-color'] = '#eceff1';
     else if (id === 'water') p['fill-color'] = C.water;
-    else if (id.startsWith('waterway')) p['line-color'] = C.water;
+    else if (id.startsWith('waterway') && l.type === 'line') p['line-color'] = C.water;
     else if (id === 'aeroway_fill') p['fill-color'] = '#e8eaed';
     else if (id === 'aeroway_runway') p['line-color'] = '#dadce0';
     else if (id === 'building') { p['fill-color'] = C.building; p['fill-outline-color'] = C.buildingLine; }
@@ -57,6 +57,9 @@ function recolor(style) {
       else if (id.startsWith('label_')) { p['text-color'] = C.label; p['text-halo-color'] = '#ffffff'; p['text-halo-width'] = 1.5; }
       else if (id === 'airport') p['text-color'] = C.roadLabel;
     }
+    // drop anything that doesn't belong to this layer type (e.g. line-color on a label layer)
+    const prefixes = l.type === 'symbol' ? ['text-', 'icon-'] : [`${l.type}-`];
+    for (const k of Object.keys(p)) if (!prefixes.some((pre) => k.startsWith(pre))) delete p[k];
     layers.push(l);
   }
   return { ...style, layers };
