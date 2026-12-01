@@ -238,6 +238,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.01em; }
 .maplibregl-map { font-family: var(--font); }
 .maplibregl-popup-content { border-radius: 12px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
 
+.admin-map::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 200px; z-index: 800; pointer-events: none; background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.7) 55%, rgba(255, 255, 255, 0) 100%); }
 .map-title { position: absolute; top: 18px; left: 20px; z-index: 900; pointer-events: none; }
 .map-title small { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: var(--maroon-2); }
 .map-title h1 { font-size: 26px; font-weight: 600; color: var(--maroon); text-shadow: 0 1px 0 rgba(255, 255, 255, 0.8), 0 0 12px rgba(255, 255, 255, 0.8); }
