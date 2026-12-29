@@ -6,65 +6,121 @@ import { COUNTY_BOUNDS, MAX_BOUNDS, addCountyLayers } from '../map/county.js';
 
 /*
   County risk map.
-  - Real street basemap (Google-like colors), locked to Santa Clara County,
-    with the county border outlined and everything outside softly washed out.
-  - A canvas overlay draws (1) a density glow so clusters read "hotter",
-    (2) a small pulsing red dot per enrollee home, and
-    (3) radar-style pulses on the top hotspots to pull the eye there first.
+  Real street basemap locked to Santa Clara County, with the county outlined.
+  Enrollee homes and the density shading are native map layers, so they are
+  drawn in the same frame as the streets and stay locked in place while panning.
 */
-
-const RAMP_STOPS = [
-  [0.0, [255, 150, 130, 0]],
-  [0.12, [255, 120, 100, 0.24]],
-  [0.35, [240, 70, 60, 0.44]],
-  [0.65, [214, 30, 44, 0.62]],
-  [1.0, [160, 0, 24, 0.8]],
-];
-
-function buildRamp() {
-  const ramp = new Uint8ClampedArray(256 * 4);
-  for (let i = 0; i < 256; i++) {
-    const t = i / 255;
-    let j = 0;
-    while (j < RAMP_STOPS.length - 2 && t > RAMP_STOPS[j + 1][0]) j++;
-    const [t0, c0] = RAMP_STOPS[j];
-    const [t1, c1] = RAMP_STOPS[j + 1];
-    const k = Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
-    for (let c = 0; c < 4; c++) {
-      const v = c0[c] + (c1[c] - c0[c]) * k;
-      ramp[i * 4 + c] = c === 3 ? v * 255 : v;
-    }
-  }
-  return ramp;
-}
-const RAMP = buildRamp();
-
-// MapLibre uses 512px tiles
-const metersPerPixel = (map) => (40075016.686 * Math.cos((map.getCenter().lat * Math.PI) / 180)) / 2 ** (map.getZoom() + 9);
 
 const PADDING = { top: 120, left: 30, right: 30, bottom: 30 };
 
-export default function HeatMap({ points, hotspots, sites, showDots, showSites, heatActive, focus }) {
+const toGeoJSON = (points) => ({
+  type: 'FeatureCollection',
+  features: points.map((p) => ({
+    type: 'Feature',
+    geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+    properties: {
+      id: p.id,
+      isMe: !!p.isMe,
+      label: p.isMe ? `${p.name || 'Demo user'} (you)` : '',
+    },
+  })),
+});
+
+function addPointLayers(map, beforeLabels) {
+  map.addSource('homes', { type: 'geojson', data: toGeoJSON([]) });
+
+  // Density shading: transparent where homes are sparse, deeper red where they cluster.
+  map.addLayer(
+    {
+      id: 'homes-density',
+      type: 'heatmap',
+      source: 'homes',
+      maxzoom: 17,
+      paint: {
+        'heatmap-weight': 1,
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 8, 0.35, 11, 0.6, 14, 1],
+        'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 8, 10, 10, 18, 12, 30, 15, 55],
+        'heatmap-color': [
+          'interpolate', ['linear'], ['heatmap-density'],
+          0, 'rgba(230, 60, 60, 0)',
+          0.15, 'rgba(235, 80, 70, 0.12)',
+          0.4, 'rgba(222, 50, 55, 0.3)',
+          0.7, 'rgba(200, 25, 40, 0.48)',
+          1, 'rgba(160, 5, 25, 0.62)',
+        ],
+        'heatmap-opacity': 0.9,
+      },
+    },
+    beforeLabels
+  );
+
+  map.addLayer({
+    id: 'homes-dots',
+    type: 'circle',
+    source: 'homes',
+    filter: ['!', ['get', 'isMe']],
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 8, 1.6, 10, 2.4, 12, 3.4, 15, 5],
+      'circle-color': '#d3172e',
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 12, 1],
+      'circle-stroke-opacity': 0.9,
+    },
+  });
+
+  map.addLayer({
+    id: 'homes-me',
+    type: 'circle',
+    source: 'homes',
+    filter: ['get', 'isMe'],
+    paint: {
+      'circle-radius': 7,
+      'circle-color': '#ffc928',
+      'circle-stroke-color': '#5a0b0b',
+      'circle-stroke-width': 2,
+    },
+  });
+
+  map.addLayer({
+    id: 'homes-me-label',
+    type: 'symbol',
+    source: 'homes',
+    filter: ['get', 'isMe'],
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Bold'],
+      'text-size': 12,
+      'text-anchor': 'left',
+      'text-offset': [0.9, -0.6],
+      'text-allow-overlap': true,
+    },
+    paint: { 'text-color': '#5a0b0b', 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
+  });
+}
+
+export default function HeatMap({ points, sites, showDots, showSites, heatActive, focus }) {
   const el = useRef(null);
   const mapRef = useRef(null);
-  const data = useRef({ points, hotspots, showDots });
-  data.current = { points, hotspots, showDots };
-  const heatCache = useRef(null);
+  const ready = useRef(false);
+  const latest = useRef({ points, showDots });
+  latest.current = { points, showDots };
   const markers = useRef([]);
   const siteProps = useRef({ sites, showSites, heatActive });
   siteProps.current = { sites, showSites, heatActive };
   const drawSites = useRef(() => {});
+  const syncPoints = useRef(() => {});
 
   useEffect(() => {
     let cancelled = false;
-    let raf;
     let map;
-    let ro;
-    const canvas = document.createElement('canvas');
-    canvas.className = 'heatmap-canvas';
-    const ctx = canvas.getContext('2d');
 
-    // jobsite markers
+    syncPoints.current = () => {
+      if (!map || !ready.current) return;
+      map.getSource('homes').setData(toGeoJSON(latest.current.points));
+      const vis = latest.current.showDots ? 'visible' : 'none';
+      ['homes-dots', 'homes-me', 'homes-me-label'].forEach((id) => map.setLayoutProperty(id, 'visibility', vis));
+    };
+
     drawSites.current = () => {
       const m = mapRef.current;
       markers.current.forEach((mk) => mk.remove());
@@ -103,180 +159,42 @@ export default function HeatMap({ points, hotspots, sites, showDots, showSites, 
       mapRef.current = map;
 
       map.on('load', () => {
-        addCountyLayers(map, firstSymbolId(map));
+        const labels = firstSymbolId(map);
+        addCountyLayers(map, labels);
+        addPointLayers(map, labels);
+        ready.current = true;
+        syncPoints.current();
       });
       drawSites.current();
 
-      // overlay canvas lives inside the map so markers & popups stack above it
-      map.getCanvasContainer().appendChild(canvas);
-
-      const resize = () => {
-        const { clientWidth: w, clientHeight: h } = el.current;
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        canvas.style.width = `${w}px`;
-        canvas.style.height = `${h}px`;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        heatCache.current = null;
-      };
-
-      const buildHeat = () => {
-        const { clientWidth: w, clientHeight: h } = el.current;
-        const pad = 0.3;
-        const scale = 0.5;
-        const W = Math.ceil(w * (1 + 2 * pad) * scale);
-        const H = Math.ceil(h * (1 + 2 * pad) * scale);
-        const off = document.createElement('canvas');
-        off.width = W;
-        off.height = H;
-        const o = off.getContext('2d');
-        const r = Math.max(26, Math.min(90, 1100 / metersPerPixel(map))) * scale;
-        for (const p of data.current.points) {
-          const cp = map.project([p.lng, p.lat]);
-          const x = (cp.x + w * pad) * scale;
-          const y = (cp.y + h * pad) * scale;
-          if (x < -r || y < -r || x > W + r || y > H + r) continue;
-          const g = o.createRadialGradient(x, y, 0, x, y, r);
-          g.addColorStop(0, 'rgba(0,0,0,0.13)');
-          g.addColorStop(0.45, 'rgba(0,0,0,0.07)');
-          g.addColorStop(1, 'rgba(0,0,0,0)');
-          o.fillStyle = g;
-          o.fillRect(x - r, y - r, r * 2, r * 2);
-        }
-        const img = o.getImageData(0, 0, W, H);
-        const d = img.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const a = d[i + 3];
-          if (!a) continue;
-          const idx = Math.min(255, Math.round(a * 1.25)) * 4;
-          d[i] = RAMP[idx];
-          d[i + 1] = RAMP[idx + 1];
-          d[i + 2] = RAMP[idx + 2];
-          d[i + 3] = RAMP[idx + 3];
-        }
-        o.putImageData(img, 0, 0);
-        // anchor = geographic point under the image's top-left corner
-        const anchor = map.unproject([-w * pad, -h * pad]);
-        heatCache.current = { canvas: off, anchor, zoom: map.getZoom(), pad, w, h };
-      };
-
-      const draw = (t) => {
-        raf = requestAnimationFrame(draw);
-        const { clientWidth: w, clientHeight: h } = el.current;
-        ctx.clearRect(0, 0, w, h);
-        if (!heatCache.current) buildHeat();
-        const hc = heatCache.current;
-        const a = map.project(hc.anchor);
-        const s = 2 ** (map.getZoom() - hc.zoom);
-
-        // 1. density glow, breathing slowly
-        const breathe = 0.5 + 0.5 * Math.sin((t / 2600) * Math.PI * 2);
-        ctx.globalAlpha = 0.72 + 0.28 * breathe;
-        ctx.drawImage(hc.canvas, a.x, a.y, hc.w * (1 + 2 * hc.pad) * s, hc.h * (1 + 2 * hc.pad) * s);
-        ctx.globalAlpha = 1;
-
-        const zoom = map.getZoom() + 1; // Leaflet-equivalent zoom for sizing
-        const dotR = Math.max(1.5, Math.min(4.2, (zoom - 8.2) * 1.1));
-
-        // 2. hotspot radar pulses (biggest clusters draw the eye first)
-        const hs = data.current.hotspots || [];
-        const maxCount = Math.max(1, ...hs.map((x) => x.count));
-        hs.forEach((spot, i) => {
-          const c = map.project([spot.lng, spot.lat]);
-          const strength = spot.count / maxCount;
-          const base = Math.max(24, Math.min(70, 900 / metersPerPixel(map))) * (0.55 + 0.65 * Math.sqrt(strength));
-          for (let k = 0; k < 2; k++) {
-            const p = (t / 2400 + k * 0.5 + i * 0.13) % 1;
-            ctx.beginPath();
-            ctx.arc(c.x, c.y, base * (0.5 + p * 1.4), 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(200, 16, 40, ${(1 - p) * 0.55 * (0.35 + 0.65 * strength)})`;
-            ctx.lineWidth = 1.5 + 1.5 * strength;
-            ctx.stroke();
-          }
-        });
-
-        // 3. individual homes
-        if (data.current.showDots) {
-          let me = null;
-          for (const p of data.current.points) {
-            const c = map.project([p.lng, p.lat]);
-            if (c.x < -20 || c.y < -20 || c.x > w + 20 || c.y > h + 20) continue;
-            if (p.isMe) {
-              me = { x: c.x, y: c.y, label: `${p.name || 'Demo user'} (you)` };
-              continue;
-            }
-            const ph = (t / 1900 + p._phase) % 1;
-            const ring = dotR + ph * (3 + 1.6 * Math.sqrt(p._density));
-            ctx.beginPath();
-            ctx.arc(c.x, c.y, ring, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(230, 30, 50, ${(1 - ph) * (0.08 + Math.min(0.22, p._density / 80))})`;
-            ctx.fill();
-            ctx.beginPath();
-            ctx.arc(c.x, c.y, dotR, 0, Math.PI * 2);
-            ctx.fillStyle = '#d3172e';
-            ctx.fill();
-            ctx.lineWidth = 0.8;
-            ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-            ctx.stroke();
-          }
-          if (me) {
-            const ph = (t / 1400) % 1;
-            ctx.beginPath();
-            ctx.arc(me.x, me.y, 6 + ph * 14, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(255, 190, 40, ${1 - ph})`;
-            ctx.lineWidth = 2.5;
-            ctx.stroke();
-            ctx.beginPath();
-            ctx.arc(me.x, me.y, 6, 0, Math.PI * 2);
-            ctx.fillStyle = '#ffc928';
-            ctx.fill();
-            ctx.strokeStyle = '#5a0b0b';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
-            ctx.fillStyle = '#5a0b0b';
-            ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-            ctx.lineWidth = 3;
-            ctx.strokeText(me.label, me.x + 10, me.y - 8);
-            ctx.fillText(me.label, me.x + 10, me.y - 8);
-          }
-        }
-      };
-
-      resize();
-      raf = requestAnimationFrame(draw);
-      ro = new ResizeObserver(() => resize());
-      ro.observe(el.current);
-      map.on('moveend', () => { heatCache.current = null; });
-
       // click a dot to see the (anonymized) enrollee
       map.on('click', (e) => {
-        if (!data.current.showDots) return;
-        let best = null;
-        let bd = 81;
-        for (const p of data.current.points) {
-          const c = map.project([p.lng, p.lat]);
-          const d = (c.x - e.point.x) ** 2 + (c.y - e.point.y) ** 2;
-          if (d < bd) { bd = d; best = p; }
-        }
-        if (!best) return;
+        if (!ready.current || !latest.current.showDots) return;
+        const box = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
+        const hit = map.queryRenderedFeatures(box, { layers: ['homes-me', 'homes-dots'] })[0];
+        if (!hit) return;
+        const p = latest.current.points.find((q) => q.id === hit.properties.id);
+        if (!p) return;
         new maplibregl.Popup({ className: 'pt-popup', offset: 8, maxWidth: '260px' })
-          .setLngLat([best.lng, best.lat])
+          .setLngLat([p.lng, p.lat])
           .setHTML(
-            `<b>${best.isMe ? `${best.name} (you)` : 'Enrollee #' + best.id.slice(1)}</b>
-             <div>${tradeLabel(best.trade)} · ${best.age}</div>
-             <div>${housingLabel(best.housing)}${best.livesAlone ? ' · <span class="alone">lives alone</span>' : ''}</div>
-             <div class="muted">${best.area} · ${best._density} enrollees within 800 m</div>`
+            `<b>${p.isMe ? `${p.name} (you)` : 'Enrollee #' + p.id.slice(1)}</b>
+             <div>${tradeLabel(p.trade)} · ${p.age}</div>
+             <div>${housingLabel(p.housing)}${p.livesAlone ? ' · <span class="alone">lives alone</span>' : ''}</div>
+             <div class="muted">${p.area} · ${p._density} enrollees within 800 m</div>`
           )
           .addTo(map);
+      });
+      map.on('mousemove', (e) => {
+        if (!ready.current) return;
+        const hit = latest.current.showDots && map.queryRenderedFeatures(e.point, { layers: ['homes-me', 'homes-dots'] }).length;
+        map.getCanvas().style.cursor = hit ? 'pointer' : '';
       });
     });
 
     return () => {
       cancelled = true;
-      cancelAnimationFrame(raf);
-      ro?.disconnect();
+      ready.current = false;
       markers.current.forEach((mk) => mk.remove());
       markers.current = [];
       map?.remove();
@@ -284,9 +202,7 @@ export default function HeatMap({ points, hotspots, sites, showDots, showSites, 
     };
   }, []);
 
-  // rebuild glow whenever the point set changes
-  useEffect(() => { heatCache.current = null; }, [points]);
-
+  useEffect(() => { syncPoints.current(); }, [points, showDots]);
   useEffect(() => { drawSites.current(); }, [sites, showSites, heatActive]);
 
   useEffect(() => {

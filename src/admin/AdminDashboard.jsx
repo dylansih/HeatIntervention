@@ -6,17 +6,11 @@ import { isHighRisk, nearestAreaName } from '../data/seed.js';
 
 const KM = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 88.4);
 
-function hashPhase(str) {
-  let h = 0;
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
-  return ((h >>> 0) % 1000) / 1000;
-}
-
 function enrich(points) {
   return points.map((p) => {
     let n = 0;
     for (const q of points) if (q !== p && KM(p, q) < 0.8) n++;
-    return { ...p, _density: n, _phase: hashPhase(p.area) + (p.id.charCodeAt(p.id.length - 1) % 7) * 0.02 };
+    return { ...p, _density: n };
   });
 }
 
@@ -183,7 +177,6 @@ export default function AdminDashboard() {
       <div className="admin-map">
         <HeatMap
           points={visible}
-          hotspots={hotspots}
           sites={sites}
           showDots={showDots}
           showSites={showSites}
@@ -210,8 +203,7 @@ export default function AdminDashboard() {
         </div>
         <div className="legend">
           <div><span className="lg-dot" /> Enrolled worker's home</div>
-          <div><span className="lg-glow" /> Glow = density of at-risk residents</div>
-          <div><span className="lg-ring" /> Pulsing rings = top hotspots</div>
+          <div><span className="lg-glow" /> Darker red = more at-risk residents nearby</div>
           <div><span className="lg-site">🦺</span> Active jobsite (enrolled count)</div>
           <div className="muted tiny">Simulated demo data · {visible.length.toLocaleString()} shown</div>
         </div>
