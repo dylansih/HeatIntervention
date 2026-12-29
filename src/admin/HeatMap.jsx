@@ -38,8 +38,8 @@ function addPointLayers(map, beforeLabels) {
       maxzoom: 17,
       paint: {
         'heatmap-weight': 1,
-        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 8, 0.35, 11, 0.6, 14, 1],
-        'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 8, 10, 10, 18, 12, 30, 15, 55],
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 11, 0.85, 14, 1.2],
+        'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 8, 13, 10, 22, 12, 34, 15, 60],
         'heatmap-color': [
           'interpolate', ['linear'], ['heatmap-density'],
           0, 'rgba(230, 60, 60, 0)',
